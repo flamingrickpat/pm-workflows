@@ -7,9 +7,12 @@ import os
 import time
 import traceback
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
-from pm_coder import run_auto, async_run_auto, async_run_auto_with_bash_machine
+from pm_coder import (ModelOutputExhausted, Settings, TurnResult, build_settings, open_bash_machine_session,
+                      open_session, prompt_text, run_auto, run_turn)
+
+from ..working_target import AgentTarget
 
 try:  # pm-coder 0.9.2+ distinguishes faults a retry cannot fix.
     from pm_coder import PermanentProviderError
@@ -76,7 +79,7 @@ class PmCoderDriver:
         trace_file: Path | None = None,
         mcp_config: Path | None = None,
         runtime: WorkflowRuntime | None = None,
-        images: Sequence[Sequence[Any]] = (),
+        images: Sequence[tuple[bytes, str]] = (),
     ) -> AgentResult:
         """Run one session. ``images`` are ``(data, media_type)`` pairs sent with the prompt.
 
@@ -105,13 +108,14 @@ class PmCoderDriver:
         })
         try:
             if runtime is not None:
-                payload = asyncio.run(_run_bound_agent(
+                turn = asyncio.run(_run_bound_agent(
                     runtime, target, prompt, skill, f"{run_id}_{attempt}",
                     self.log_root or (trace_file.parent.parent / "pm-coder" if trace_file else work_dir / "pm-coder"),
                     Path(mcp_config) if mcp_config is not None else None,
                     self.timeout_seconds,
                     images,
                 ))
+                payload = turn.as_dict()
             else:
                 payload = run_auto(
                     prompt,
@@ -140,7 +144,7 @@ class PmCoderDriver:
         except WorkflowTerminated:
             raise
         except Exception as exc:  # Standalone agent failures retain legacy normalization.
-            if runtime is not None:
+            if runtime is not None and not isinstance(exc, ModelOutputExhausted):
                 raise
             if self.fatal_provider_exhaustion and _is_provider_exhaustion(exc):
                 raise ProviderExhaustedError(
@@ -149,7 +153,7 @@ class PmCoderDriver:
                 ) from exc
             stdout = ""
             result_json = None
-            session_ref = ""
+            session_ref = f"{run_id}_{attempt}" if isinstance(exc, ModelOutputExhausted) else ""
             usage = {}
             exception_type = type(exc).__name__
             exception_message = str(exc)
@@ -214,8 +218,21 @@ def _is_provider_exhaustion(exc: BaseException) -> bool:
 MinimalAgentDriver = PmCoderDriver
 
 
-async def _run_bound_agent(runtime, target, prompt, skill, run_id, log_root, mcp_config, timeout_seconds=7200,
-                          images=()):
+async def _native_turn(settings: Settings, target: AgentTarget, prompt: str, run_id: str, log_root: Path,
+                       images: Sequence[tuple[bytes, str]]) -> TurnResult:
+    if target.bash_machine is None:
+        manager = open_session(settings, run_id=run_id, log_root=log_root)
+    else:
+        manager = open_bash_machine_session(settings, target.bash_machine, user=target.user,
+                                            run_id=run_id, log_root=log_root)
+    async with manager as opened:
+        text = prompt_text(prompt, settings.cwd, bash_machine=target.bash_machine, user=target.user)
+        return await run_turn(opened.agent, settings, opened.store, text, images)
+
+
+async def _run_bound_agent(runtime: WorkflowRuntime, target: AgentTarget, prompt: str, skill: str,
+                           run_id: str, log_root: Path, mcp_config: Path | None, timeout_seconds: int = 7200,
+                           images: Sequence[tuple[bytes, str]] = ()) -> TurnResult:
     """Cancel supported asynchronous I/O and await session cleanup before return.
 
     Synchronous tool effects remain cooperative and cannot be undone.
@@ -225,20 +242,18 @@ async def _run_bound_agent(runtime, target, prompt, skill, run_id, log_root, mcp
     media_type)`` pairs that ride on the first user turn of the session.
     """
     connection = runtime.agent_model
+    assert connection is not None
     if skill:
         prompt = Path(skill).read_text(encoding="utf-8") + "\n\n" + prompt
-    kwargs = dict(
-        cwd=target.cwd, run_id=run_id, log_root=log_root,
+    settings = build_settings(
+        cwd=target.cwd,
         base_url=connection.base_url, model=connection.model,
         api_key=connection.api_key, context_window=connection.context_window,
         enable_thinking=connection.enable_thinking, live_test=connection.live_test,
-        workspace_discovery=False, mcp_config=mcp_config, images=list(images),
+        workspace_discovery=False, mcp_config=mcp_config,
+        request_policy=connection.request_policy,
     )
-    call = (
-        async_run_auto(prompt, **kwargs) if target.bash_machine is None
-        else async_run_auto_with_bash_machine(prompt, target.bash_machine, user=target.user, **kwargs)
-    )
-    task = asyncio.create_task(call)
+    task = asyncio.create_task(_native_turn(settings, target, prompt, run_id, log_root, images))
     deadline = time.monotonic() + timeout_seconds
     try:
         while not task.done():
@@ -247,7 +262,7 @@ async def _run_bound_agent(runtime, target, prompt, skill, run_id, log_root, mcp
                 raise TimeoutError("The bound agent exceeded its session deadline.")
             await asyncio.wait({task}, timeout=0.05)
         runtime.check_cancelled()
-        return task.result().as_dict()
+        return task.result()
     finally:
         if not task.done():
             task.cancel()

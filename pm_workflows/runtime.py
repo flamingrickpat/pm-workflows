@@ -11,6 +11,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, ContextManager, Mapping
 
+from pm_coder import ModelRequestPolicy
+
 from .working_target import WorkingEnvironment
 
 
@@ -28,6 +30,7 @@ class AgentModel:
     context_window: int
     enable_thinking: bool = True
     live_test: bool = False
+    request_policy: ModelRequestPolicy | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.model or self.context_window <= 0:
