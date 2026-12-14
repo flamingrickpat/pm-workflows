@@ -1066,6 +1066,15 @@ wheels = [
 ]
 
 [[package]]
+name = "json-repair"
+version = "0.64.10"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/9c/1128b9589faeeafe8781d681b41e48cd50bec29f55be83f6ac735aa98db7/json_repair-0.64.10.tar.gz", hash = "sha256:5ecac863042edc067673a6d94f900c8f52840346107068e5f03422c84ce1666d", size = 57551, upload-time = "2026-12-01T04:36:53.051Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6e/11/8cc9e39ff1c5766904ae793a054690831bab32ca314bc0da6fd325e92893/json_repair-0.64.10-py3-none-any.whl", hash = "sha256:4e2bc466cae5f6846b539d6c582f1346a6328f0a4894a7a05942a56bde10a4ea", size = 55822, upload-time = "2026-12-01T04:36:51.675Z" },
+]
+
+[[package]]
 name = "jsonschema"
 version = "4.26.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1439,10 +1448,11 @@ dependencies = [
 
 [[package]]
 name = "pm-workflows"
-version = "0.7.5"
+version = "0.7.6"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "json-repair" },
     { name = "pm-coder" },
     { name = "pydantic-ai-slim", extra = ["mcp", "openai"] },
     { name = "pyyaml" },
@@ -1456,6 +1466,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "json-repair", specifier = ">=0.64.10,<0.65" },
     { name = "pm-coder", git = "https://github.com/flamingrickpat/pm-coder.git?rev=main" },
     { name = "pydantic-ai-slim", extras = ["openai", "mcp"], specifier = "==2.27.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
