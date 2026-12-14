@@ -66,39 +66,17 @@ def extract_json(text: str) -> dict[str, Any] | None:
             if isinstance(parsed, dict):
                 return parsed
 
-    candidates: list[dict[str, Any]] = []
-    for start, character in enumerate(text):
-        if character != "{":
-            continue
-        depth = 0
-        in_string = False
-        escaped = False
-        for end in range(start, len(text)):
-            current = text[end]
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif current == "\\":
-                    escaped = True
-                elif current == '"':
-                    in_string = False
-                continue
-            if current == '"':
-                in_string = True
-            elif current == "{":
-                depth += 1
-            elif current == "}":
-                depth -= 1
-                if depth == 0:
-                    try:
-                        parsed = json.loads(text[start:end + 1])
-                    except json.JSONDecodeError:
-                        pass
-                    else:
-                        if isinstance(parsed, dict):
-                            candidates.append(parsed)
-                    break
-    return candidates[-1] if candidates else None
+    # Advance past each complete report. Scanning every opening brace also
+    # visits its children and can replace a report with its last coordinate.
+    decoder = json.JSONDecoder()
+    answer: dict[str, Any] | None = None
+    cursor = 0
+    while (start := text.find("{", cursor)) != -1:
+        try:
+            answer, cursor = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            cursor = start + 1
+    return answer
 
 
 def trace_write(trace_file: Path | None, entry: dict[str, Any]) -> None:
