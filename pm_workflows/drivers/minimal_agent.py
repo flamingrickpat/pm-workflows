@@ -9,8 +9,8 @@ import traceback
 from pathlib import Path
 from typing import Sequence
 
-from pm_coder import (ModelOutputExhausted, Settings, TurnResult, build_settings, open_bash_machine_session,
-                      open_session, prompt_text, run_auto, run_turn)
+from pm_coder import (ModelOutputExhausted, Settings, SkillLibrary, TurnResult, build_settings,
+                      open_bash_machine_session, open_session, prompt_text, run_auto, run_turn)
 
 from ..working_target import AgentTarget
 
@@ -57,6 +57,8 @@ class PmCoderDriver:
         timeout_seconds: int = 7200,
         fatal_provider_exhaustion: bool = False,
         log_root: Path | None = None,
+        *,
+        skill_library: SkillLibrary | None = None,
     ) -> None:
         self.model = model
         self.effort = effort
@@ -66,6 +68,7 @@ class PmCoderDriver:
         self.timeout_seconds = timeout_seconds
         self.fatal_provider_exhaustion = fatal_provider_exhaustion
         self.log_root = Path(log_root) if log_root is not None else None
+        self.skill_library = skill_library
 
     def run_session(
         self,
@@ -93,9 +96,10 @@ class PmCoderDriver:
                 raise ValueError("A runtime agent requires an explicit model connection.")
             target = runtime.environment.agent_target(Path(work_dir).resolve())
         work_dir = Path(work_dir).resolve()
+        discover_workspace = runtime is None and self.skill_library is None
         mcp_config = (
             Path(mcp_config) if mcp_config is not None
-            else deployed_mcp_config(work_dir) if runtime is None else None
+            else deployed_mcp_config(work_dir) if discover_workspace else None
         )
         trace_write(trace_file, {
             "event": "start",
@@ -103,29 +107,36 @@ class PmCoderDriver:
             "model": runtime.agent_model.model if runtime is not None else self.model,
             "effort": self.effort,
             "skill": skill,
+            "skill_library": self.skill_library.identifier if self.skill_library is not None else None,
             "work_dir": str(work_dir),
             "images": len(images),
         })
         try:
+            # The workflow role is an independent instruction file. pm-coder
+            # owns the catalog and any default skills in the explicit library.
+            if skill and not discover_workspace:
+                prompt = Path(skill).read_text(encoding="utf-8") + "\n\n" + prompt
             if runtime is not None:
                 turn = asyncio.run(_run_bound_agent(
-                    runtime, target, prompt, skill, f"{run_id}_{attempt}",
+                    runtime, target, prompt, f"{run_id}_{attempt}",
                     self.log_root or (trace_file.parent.parent / "pm-coder" if trace_file else work_dir / "pm-coder"),
                     Path(mcp_config) if mcp_config is not None else None,
                     self.timeout_seconds,
                     images,
+                    skill_library=self.skill_library,
                 ))
                 payload = turn.as_dict()
             else:
                 payload = run_auto(
                     prompt,
                     images=images,
-                    skill=skill or None,
+                    skill=skill if discover_workspace and skill else None,
+                    workspace_discovery=discover_workspace,
+                    skill_library=self.skill_library,
                     cwd=work_dir,
                     run_id=f"{run_id}_{attempt}",
-                    log_root=(
-                        self.log_root
-                        or (trace_file.parent.parent / "pm-coder")
+                    log_root=self.log_root or (
+                        trace_file.parent.parent / "pm-coder"
                         if trace_file
                         else Path.home() / ".pm" / "pm-coder"
                     ),
@@ -230,9 +241,10 @@ async def _native_turn(settings: Settings, target: AgentTarget, prompt: str, run
         return await run_turn(opened.agent, settings, opened.store, text, images)
 
 
-async def _run_bound_agent(runtime: WorkflowRuntime, target: AgentTarget, prompt: str, skill: str,
+async def _run_bound_agent(runtime: WorkflowRuntime, target: AgentTarget, prompt: str,
                            run_id: str, log_root: Path, mcp_config: Path | None, timeout_seconds: int = 7200,
-                           images: Sequence[tuple[bytes, str]] = ()) -> TurnResult:
+                           images: Sequence[tuple[bytes, str]] = (), *,
+                           skill_library: SkillLibrary | None = None) -> TurnResult:
     """Cancel supported asynchronous I/O and await session cleanup before return.
 
     Synchronous tool effects remain cooperative and cannot be undone.
@@ -243,14 +255,13 @@ async def _run_bound_agent(runtime: WorkflowRuntime, target: AgentTarget, prompt
     """
     connection = runtime.agent_model
     assert connection is not None
-    if skill:
-        prompt = Path(skill).read_text(encoding="utf-8") + "\n\n" + prompt
     settings = build_settings(
         cwd=target.cwd,
         base_url=connection.base_url, model=connection.model,
         api_key=connection.api_key, context_window=connection.context_window,
         enable_thinking=connection.enable_thinking, live_test=connection.live_test,
         workspace_discovery=False, mcp_config=mcp_config,
+        skill_library=skill_library,
         request_policy=connection.request_policy,
     )
     task = asyncio.create_task(_native_turn(settings, target, prompt, run_id, log_root, images))

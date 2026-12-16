@@ -1436,8 +1436,8 @@ wheels = [
 
 [[package]]
 name = "pm-coder"
-version = "0.10.5"
-source = { git = "https://github.com/flamingrickpat/pm-coder.git?rev=main#3aae8840d2240ac5fdb6022eefa2077d6dd19354" }
+version = "0.11.0"
+source = { git = "https://github.com/flamingrickpat/pm-coder.git?rev=main#d930c751c210672aadf5720487d4e8eceb546e2f" }
 dependencies = [
     { name = "httpx" },
     { name = "just-bash" },
@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "pm-workflows"
-version = "0.7.6"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

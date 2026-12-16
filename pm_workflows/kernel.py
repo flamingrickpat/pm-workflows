@@ -38,7 +38,7 @@ from .child import (
     load_reference,
     order_items,
 )
-from .drivers import build_driver
+from .drivers import PmCoderDriver, build_driver
 from .drivers.python_driver import PythonDriver
 from .extensions import EMPTY_PHASE_EXTENSIONS, PhaseExtensionRegistry
 from .gates import run_gate
@@ -103,6 +103,10 @@ class Kernel:
         request_data: Any = None,
         invocation_item: str | None = None,
     ) -> None:
+        # A kernel shares its driver with children, gates and recovery. A
+        # single role's skill library must stay on its direct session driver.
+        if isinstance(driver, PmCoderDriver) and driver.skill_library is not None:
+            raise ManifestError("A skill library requires a dedicated role driver. The kernel shares its driver.")
         self.manifest_path = Path(manifest_path)
         self.workspace = Path(workspace).resolve()
         self.task_id = task_id

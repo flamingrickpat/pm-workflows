@@ -50,6 +50,20 @@ parent stop event, and child capability intersection (`allowed_mcp`/`allowed_eff
 
 Run `tests/test_agent_runtime_live.py` to check both targets and cancellation with a real Qwen endpoint.
 
+### Dedicated role skills
+
+Pass `PmCoderDriver(skill_library=library)` to give direct sessions an explicit
+`pm_coder.SkillLibrary`. The usual `run_session(skill=...)` argument can still
+point to a separate role instruction file. pm-coder supplies the catalog,
+loads defaults, and makes `list_skills` and `load_skill` available. It places
+the skill files under `.agents/skills` in the host target or under
+`/work/.agents/skills` inside BashMachine. Workspace discovery stays off.
+Supply any MCP configuration explicitly.
+
+Use one driver and target per role. Sharing a writable host directory also
+shares its files. The kernel reuses its driver across roles and recovery,
+so it rejects a shared driver with a private library.
+
 ## Attempt counting inside a loop
 
 A phase's `on_invalid`/`on_failure` `max_attempts`, and the attempt number a
